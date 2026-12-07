@@ -1,0 +1,62 @@
+# 朝刊・夕刊のあとに、新しいニュースから問題を作る（functions/main.py）
+# 作った問題は Firestore の quizzes と ERTest に保存され、アプリにそのまま出る。
+# 必要な Secrets（Settings → Secrets and variables → Actions）
+#   FIREBASE_KEY   … Java フォルダの 〜firebase-adminsdk〜.json の中身（通知用にもう登録済み）
+#   GEMINI_API_KEY … Gemini の APIキー
+# 手で動かすとき: GitHub の Actions → make-quizzes → Run workflow
+name: make-quizzes
+
+on:
+  schedule:
+    # GitHub の時刻は UTC（日本時間 − 9時間）。混み合うと数十分遅れることがある
+    - cron: "0 21 * * *" # 日本時間 6:00（朝刊）
+    - cron: "0 8 * * *"  # 日本時間 17:00（夕刊）
+  workflow_dispatch:
+    inputs:
+      count:
+        description: "作る本数"
+        default: "3"
+
+concurrency:
+  group: make-quizzes
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  make:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: functions/requirements.txt
+
+      - name: ライブラリを入れる
+        run: pip install -r functions/requirements.txt
+
+      - name: 鍵を置く
+        env:
+          FIREBASE_KEY: ${{ secrets.FIREBASE_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          if [ -z "$FIREBASE_KEY" ] || [ -z "$GEMINI_API_KEY" ]; then
+            echo "Secrets の FIREBASE_KEY と GEMINI_API_KEY を設定してください。"; exit 1
+          fi
+          printf '%s' "$FIREBASE_KEY" > Java/firebase-key.json
+
+      - name: 問題を作る
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          PYTHONUNBUFFERED: "1"
+          COUNT: ${{ github.event.inputs.count || '3' }}
+        run: python functions/main.py --make "$COUNT"
+
+      - name: 鍵を消す
+        if: always()
+        run: rm -f Java/firebase-key.json
