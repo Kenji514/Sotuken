@@ -1,0 +1,50 @@
+# 毎日の通知クイズを送る（5分ごとに、時刻になった人へ送る）
+# 必要な Secrets（Settings → Secrets and variables → Actions）
+#   FIREBASE_KEY … Java フォルダの 〜firebase-adminsdk〜.json の中身
+#   VAPID_PEM    … push_vapid.pem の中身
+name: daily-quiz-push
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch: {}
+
+concurrency:
+  group: daily-quiz-push
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  push:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: 鍵を置く
+        env:
+          FIREBASE_KEY: ${{ secrets.FIREBASE_KEY }}
+          VAPID_PEM: ${{ secrets.VAPID_PEM }}
+        run: |
+          if [ -z "$FIREBASE_KEY" ] || [ -z "$VAPID_PEM" ]; then
+            echo "Secrets の FIREBASE_KEY と VAPID_PEM を設定してください。"; exit 1
+          fi
+          printf '%s' "$FIREBASE_KEY" > Java/firebase-key.json
+          printf '%s\n' "$VAPID_PEM" > push_vapid.pem
+
+      - name: コンパイル
+        run: javac -encoding UTF-8 -d Java Java/*.java
+
+      - name: 時刻になった人へ通知を送る
+        run: java -cp Java GoogleNewsServer --push-due
+
+      - name: 鍵を消す
+        if: always()
+        run: rm -f Java/firebase-key.json push_vapid.pem
